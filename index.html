@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <meta name="theme-color" content="#0a0a0a">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="mobile-web-app-capable" content="yes">
+    <title>Karaoke Pro</title>
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; }
+        body { background: #0a0a0a; color: #fff; height: 100vh; display: flex; flex-direction: column; overflow: hidden; }
+        
+        /* Thanh tìm kiếm */
+        .top-bar { padding: 12px; background: #1a1a1a; display: flex; gap: 8px; align-items: center; }
+        .search-input { flex: 1; padding: 12px 16px; border-radius: 24px; border: none; background: #2a2a2a; color: #fff; font-size: 16px; outline: none; }
+        .btn-icon { width: 44px; height: 44px; border-radius: 50%; border: none; background: #e91e63; color: white; font-size: 20px; cursor: pointer; display: flex; align-items: center; justify-content: center; }
+        
+        /* Khu vực video */
+        .video-container { flex: 1; position: relative; background: #000; display: flex; align-items: center; justify-content: center; }
+        #player { width: 100%; height: 100%; border: none; }
+        .placeholder { color: #666; text-align: center; padding: 20px; }
+        
+        /* Thanh điều khiển */
+        .controls { padding: 12px; background: #1a1a1a; display: grid; grid-template-columns: 1fr 1fr 1fr 1fr; gap: 8px; }
+        .btn-ctrl { padding: 14px 8px; border: none; border-radius: 12px; font-weight: bold; font-size: 14px; cursor: pointer; color: white; transition: 0.2s; }
+        .btn-ctrl:active { transform: scale(0.95); }
+        .btn-prev { background: #ff5252; }
+        .btn-next { background: #e91e63; }
+        .btn-add { background: #4caf50; }
+        .btn-list { background: #2196f3; }
+
+        /* Modal danh sách */
+        .modal { display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.9); z-index: 100; flex-direction: column; }
+        .modal-header { padding: 16px; background: #1a1a1a; display: flex; justify-content: space-between; align-items: center; font-weight: bold; font-size: 18px; }
+        .modal-content { flex: 1; overflow-y: auto; padding: 8px; }
+        .song-item { padding: 16px; background: #2a2a2a; margin-bottom: 8px; border-radius: 8px; display: flex; justify-content: space-between; align-items: center; }
+        .song-title { flex: 1; margin-right: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .btn-play { background: #4caf50; color: white; border: none; padding: 8px 16px; border-radius: 6px; margin-right: 8px; }
+        .btn-del { background: #f44336; color: white; border: none; padding: 8px 12px; border-radius: 6px; }
+        .close-modal { background: none; border: none; color: #fff; font-size: 24px; cursor: pointer; }
+
+        /* Toàn màn hình */
+        .fullscreen .top-bar, .fullscreen .controls { display: none; }
+        .fullscreen .video-container { height: 100vh; }
+    </style>
+</head>
+<body>
+
+    <div class="top-bar" id="topBar">
+        <input type="text" class="search-input" id="searchInput" placeholder="Dán link YouTube hoặc tìm kiếm...">
+        <button class="btn-icon" onclick="handleSearch()">🔍</button>
+        <button class="btn-icon" onclick="toggleFullscreen()" style="background:#607d8b">⛶</button>
+    </div>
+
+    <div class="video-container" id="videoContainer">
+        <div class="placeholder" id="placeholder">Chưa có bài hát nào.<br>Hãy dán link YouTube hoặc tìm kiếm ở trên!</div>
+        <iframe id="player" style="display:none;" allow="autoplay; fullscreen" allowfullscreen></iframe>
+    </div>
+
+    <div class="controls" id="controls">
+        <button class="btn-ctrl btn-prev" onclick="playPrev()">◀ Trước</button>
+        <button class="btn-ctrl btn-next" onclick="playNext()">Kế tiếp ▶</button>
+        <button class="btn-ctrl btn-add" onclick="addToPlaylist()">+ Thêm</button>
+        <button class="btn-ctrl btn-list" onclick="showPlaylist()">📋 List</button>
+    </div>
+
+    <!-- Modal Danh sách -->
+    <div class="modal" id="playlistModal">
+        <div class="modal-header">
+            <span>📋 Danh sách hát (<span id="count">0</span>)</span>
+            <div>
+                <button onclick="clearPlaylist()" style="background:#f44336;color:white;border:none;padding:6px 12px;border-radius:6px;margin-right:8px;">Xoá hết</button>
+                <button class="close-modal" onclick="closePlaylist()">✕</button>
+            </div>
+        </div>
+        <div class="modal-content" id="playlistContent"></div>
+    </div>
+
+    <script>
+        let playlist = JSON.parse(localStorage.getItem('karaoke_playlist')) || [];
+        let currentIndex = -1;
+        let currentVideoId = '';
+
+        // Xử lý tìm kiếm hoặc dán link
+        function handleSearch() {
+            const query = document.getElementById('searchInput').value.trim();
+            if (!query) return;
+
+            // Nếu là link YouTube
+            const videoId = extractVideoId(query);
+            if (videoId) {
+                loadVideo(videoId, "Bài hát từ link");
+                document.getElementById('searchInput').value = '';
+                return;
+            }
+
+            // Nếu là từ khoá tìm kiếm -> mở YouTube search
+            window.open(`https://m.youtube.com/results?search_query=${encodeURIComponent(query)}+karaoke`, '_blank');
+        }
+
+        function extractVideoId(url) {
+            const regExp = /^.*(youtu.be\/|v\/|u\/\w\/|embed\/|watch\?v=|\&v=)([^#\&\?]*).*/;
+            const match = url.match(regExp);
+            return (match && match[2].length === 11) ? match[2] : null;
+        }
+
+        function loadVideo(videoId, title) {
+            currentVideoId = videoId;
+            document.getElementById('placeholder').style.display = 'none';
+            const player = document.getElementById('player');
+            player.style.display = 'block';
+            player.src = `https://www.youtube.com/embed/${videoId}?autoplay=1&rel=0&modestbranding=1`;
+            
+            // Tự động thêm vào playlist nếu chưa có
+            if (!playlist.some(s => s.id === videoId)) {
+                playlist.push({ id: videoId, title: title || `Video ${videoId}` });
+                savePlaylist();
+            }
+        }
+
+        function addToPlaylist() {
+            if (!currentVideoId) {
+                alert('Vui lòng mở một video trước khi thêm!');
+                return;
+            }
+            // Đã tự động thêm trong loadVideo, chỉ cần thông báo
+            alert('✓ Đã có trong danh sách!');
+        }
+
+        function playNext() {
+            if (playlist.length === 0) return;
+            currentIndex = (currentIndex + 1) % playlist.length;
+            loadVideo(playlist[currentIndex].id, playlist[currentIndex].title);
+        }
+
+        function playPrev() {
+            if (playlist.length === 0) return;
+            currentIndex = (currentIndex - 1 + playlist.length) % playlist.length;
+            loadVideo(playlist[currentIndex].id, playlist[currentIndex].title);
+        }
+
+        function showPlaylist() {
+            const modal = document.getElementById('playlistModal');
+            const content = document.getElementById('playlistContent');
+            document.getElementById('count').innerText = playlist.length;
+            content.innerHTML = '';
+
+            if (playlist.length === 0) {
+                content.innerHTML = '<div style="text-align:center;color:#666;padding:40px;">Danh sách trống</div>';
+            } else {
+                playlist.forEach((song, index) => {
+                    const div = document.createElement('div');
+                    div.className = 'song-item';
+                    div.innerHTML = `
+                        <div class="song-title">${index + 1}. ${song.title}</div>
+                        <button class="btn-play" onclick="playFromList(${index})">▶</button>
+                        <button class="btn-del" onclick="removeFromList(${index})">🗑</button>
+                    `;
+                    content.appendChild(div);
+                });
+            }
+            modal.style.display = 'flex';
+        }
+
+        function playFromList(index) {
+            currentIndex = index;
+            loadVideo(playlist[index].id, playlist[index].title);
+            closePlaylist();
+        }
+
+        function removeFromList(index) {
+            playlist.splice(index, 1);
+            if (currentIndex >= playlist.length) currentIndex = playlist.length - 1;
+            savePlaylist();
+            showPlaylist(); // Refresh
+        }
+
+        function clearPlaylist() {
+            if (confirm('Xoá toàn bộ danh sách?')) {
+                playlist = [];
+                currentIndex = -1;
+                savePlaylist();
+                showPlaylist();
+            }
+        }
+
+        function closePlaylist() {
+            document.getElementById('playlistModal').style.display = 'none';
+        }
+
+        function savePlaylist() {
+            localStorage.setItem('karaoke_playlist', JSON.stringify(playlist));
+        }
+
+        function toggleFullscreen() {
+            const body = document.body;
+            body.classList.toggle('fullscreen');
+            if (body.classList.contains('fullscreen')) {
+                if (document.documentElement.requestFullscreen) document.documentElement.requestFullscreen();
+            } else {
+                if (document.exitFullscreen) document.exitFullscreen();
+            }
+        }
+
+        // Cho phép nhấn Enter để tìm kiếm
+        document.getElementById('searchInput').addEventListener('keypress', function (e) {
+            if (e.key === 'Enter') handleSearch();
+        });
+    </script>
+</body>
+</html>
